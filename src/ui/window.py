@@ -300,6 +300,7 @@ def run(capture, pipeline, machine, perf, device):
     finally:
         worker.stop()
         worker.wait()
+        app.processEvents()  # deliver the worker's last queued signals while no event loop runs
         keep_alive.stop()
         signal.signal(signal.SIGINT, previous_sigint)
 
