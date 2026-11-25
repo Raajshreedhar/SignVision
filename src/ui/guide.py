@@ -197,7 +197,9 @@ class GuidePane(QScrollArea):
             grid.setContentsMargins(0, 0, 0, 0)
             grid.setHorizontalSpacing(GAP)
             grid.setVerticalSpacing(ROW_GAP)
-            grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            # Left only: a vertical alignment would cap the grid at its size hint, which
+            # assumes one-line notes, and squeeze tiles whose note wraps (DELETE).
+            grid.setAlignment(Qt.AlignmentFlag.AlignLeft)
             layout.addLayout(grid)
             self._sections.append((grid, tiles))
 
