@@ -1,6 +1,6 @@
 # SignVision
 
-SignVision is a real-time American Sign Language (ASL) alphabet detector that runs natively on an Apple Silicon Mac and uses the laptop webcam. Raise a hand anywhere in view and sign: the app finds the signing hand in the full camera frame, reads the letter, and adds it to a text panel in the same window once the sign is held steady. Besides A–Z it knows SPACE, DELETE and NOTHING.
+SignVision is a real-time American Sign Language (ASL) alphabet detector that runs natively on an Apple Silicon Mac and uses the laptop webcam. Raise a hand anywhere in view and sign: the app finds the signing hand in the full camera frame, reads the letter, and adds it to the text at the top of the same window once the sign is held steady. Besides A–Z it knows SPACE, DELETE and NOTHING.
 
 It is a two-stage [Ultralytics YOLO26](https://docs.ultralytics.com/models/yolo26/) pipeline on PyTorch with the Apple MPS backend: a hand detector scans the whole frame, and a letter classifier reads a grayscale, contrast-enhanced crop of the chosen hand.
 
@@ -11,7 +11,7 @@ It is a two-stage [Ultralytics YOLO26](https://docs.ultralytics.com/models/yolo2
 - **Grayscale + CLAHE crop.** A padded square crop of the selected hand is converted to grayscale and contrast-equalized with CLAHE, so room lighting matters less. Training and the live app use the same function.
 - **29 classes.** A YOLO26n-cls classifier outputs A–Z plus three control signs: SPACE adds a space, DELETE removes the last character, NOTHING writes nothing. A frame without a hand counts as NOTHING.
 - **Steady output.** Class probabilities are averaged over the last 5 frames. A sign held confidently commits once, and a NOTHING (or a dropped hand) must come between any two commits.
-- **HUD.** FPS, detector and classifier latency, and the device (`mps` or `cpu`) are drawn on the video.
+- **A native Mac window.** A PySide6 (Qt for Python) window with **Delete**, **Clear**, **Guide** and **Quit** in the toolbar, a sign guide with a photo of every sign, and the FPS, detector and classifier latency and device (`MPS` or `CPU`) in the status bar. It uses the system font and follows the light or dark appearance and the accent color.
 
 ## Run the app
 
@@ -24,24 +24,32 @@ cd SignVision
 
 - The terminal prints `Using device: mps` (`cpu` on a Mac without MPS).
 - The first time, macOS asks whether your terminal app may use the camera. Allow it, then start the app again if it exited (see [Troubleshooting](#troubleshooting)).
-- A window named **SignVision** shows the mirrored camera view:
-  - top left, the HUD: `FPS … det … ms cls … ms mps`, with `cls -` when no hand is in view;
-  - a thick **green** box on the signing hand, with the current label and its confidence above it (`<label> <confidence>%`);
-  - a **yellow** box while the hand is briefly lost (up to 3 frames);
-  - thin **gray** boxes on any other hands;
-  - `No hand -> NOTHING` when no hand is visible;
-  - a black panel at the bottom with `Text: …`, the committed text.
-- Keys, with the window focused: **q** quits and **c** clears the text. On quit, the terminal prints the session's latency summary (detector, classifier and total ms as mean / p50 / p95, and the mean FPS).
+- A window named **SignVision** opens. It can be resized (down to 720 × 480 points) and used in full screen. It has a toolbar, the committed text, the camera view, a status bar at the bottom and, when Guide is on, the sign guide at the right:
+  - **Toolbar.** **Delete** removes the last letter, the same as the DELETE sign, and **Clear** empties the text. Both are dimmed while there is no text. At the right end, **Guide** shows or hides the sign guide and **Quit** closes the app. Delete and Clear are also in the **Edit** menu, and Guide in the **View** menu.
+  - **Text.** The committed text in large type. When it no longer fits, its start is cut off with `…` so the newest letters stay visible. Before the first letter it reads `Hold a sign until it appears here`.
+  - **Camera view.** The mirrored camera image, fitted to the window with black bars:
+    - a solid box in the system accent color on the signing hand, with the current label and its confidence above it (`<label> <confidence>%`, for example `A 91%`);
+    - a dashed box in the same color while the hand is briefly lost (up to 3 frames);
+    - thin white boxes on any other hands;
+    - `No hand → NOTHING` at the top left when no hand is visible;
+    - `Waiting for the camera…` until the first frame arrives.
+  - **Status bar.** `FPS 27.5 · Detector 11.2 ms · Classifier 4.3 ms · MPS`, with `Classifier –` when no hand is in view.
+  - **Sign guide.** A pane with a photo of every sign the app reads; see [How to sign](#how-to-sign). Drag the divider to resize it. It can stay open while you sign.
+- Keys, with the window active: **q** quits and **c** clears the text. **⌘Q**, closing the window, and **Ctrl+C** in the terminal also quit. On quit, the terminal prints the session's latency summary (detector, classifier and total ms as mean / p50 / p95, and the mean FPS).
+- The menu bar and the Dock name the app **Python**, after the interpreter that runs it.
 
-The HUD's FPS covers the whole loop, including the camera read and drawing, so the webcam's frame rate caps it.
+The status bar's FPS covers the whole camera loop, including the camera read, so the webcam's frame rate caps it.
 
 ### How to sign
+
+Click **Guide** in the toolbar (or choose View → Guide) for a photo of each of the 29 signs: A–Z, then SPACE, DELETE and NOTHING (no hand in view). The photos come from the CC0 ASL Alphabet Test dataset; [assets/guide/SOURCES.md](assets/guide/SOURCES.md) lists them.
 
 1. Hold a sign steady. It commits once the smoothed confidence has stayed at or above `CONFIDENCE_THRESHOLD` (0.75) for `DEBOUNCE_FRAMES` (8) frames in a row. Holding it longer adds nothing.
 2. After **every** commit, including before a different letter, drop your hand out of view or sign NOTHING briefly. Each commit starts a cooldown of `COOLDOWN_FRAMES` (12) frames. After the cooldown, NOTHING must be seen for about `SMOOTH_WINDOW` + `DEBOUNCE_FRAMES` (5 + 8) frames before the next sign can commit. In practice: sign, watch the letter appear, lower your hand for about a second, then sign the next letter.
 3. SPACE and DELETE follow the same rule.
+4. J and Z move in ASL, but every training dataset shows them as single frames, so the app reads them as still poses: hold the handshape from the guide without the motion.
 
-Example: to write `AB`, sign A until `Text: A` appears, lower your hand for a moment, then sign B.
+Example: to write `AB`, sign A until A appears in the text, lower your hand for a moment, then sign B. To fix a mistake, sign DELETE or click **Delete**; **Clear** (or **c**) empties the text.
 
 These values are in `src/config.py`.
 
@@ -86,10 +94,13 @@ These values are in `src/config.py`.
  +----------------------+
             | text
             v
- OpenCV window: boxes, label, HUD, text panel (src/app.py)
+ Qt window: text, camera view with boxes and label,
+ sign guide, status bar (src/ui/)
 ```
 
-`SignPipeline` in `src/pipeline.py` runs the detector → selector → crop → classifier → smoother steps for one frame. `src/app.py` feeds it camera frames and passes its output to the commit state machine.
+`SignPipeline` in `src/pipeline.py` runs the detector → selector → crop → classifier → smoother steps for one frame. `src/app.py` loads the models, opens the camera and starts the window.
+
+**Two threads.** `LiveWorker` (`src/ui/worker.py`) runs the camera loop on its own thread: read a frame, mirror it, `SignPipeline.process`, `CommitStateMachine.step`, record the latency. Every frame is stepped exactly once and in order, so commit timing does not depend on how often the window repaints. The worker keeps only the newest frame for the window and signals again only after the window has taken the previous one, so frames never queue up. The GUI thread only paints: Qt scales the camera image in C++, and only the boxes and labels are painted in Python, so the two threads compete little for Python's global interpreter lock. Delete and Clear change the text through the worker, under the same lock as the commit step. The camera is opened on the main thread, because OpenCV can show macOS's camera permission prompt only there, and read on the worker thread.
 
 | Module | Responsibility |
 | --- | --- |
@@ -110,7 +121,13 @@ These values are in `src/config.py`.
 | `src/perf.py` | `LatencyTracker`: FPS and p50 / p95 latency |
 | `src/evaluate.py` | Offline evaluation of both models into `models/reports/` |
 | `src/benchmark.py` | Headless FPS and latency benchmark into `models/reports/benchmark_<device>.json` |
-| `src/app.py` | The live webcam app |
+| `src/app.py` | The live webcam app: loads the models, opens the camera, runs the window |
+| `src/ui/window.py` | The main window: toolbar, Edit and View menus, q and c keys, committed text, guide pane, status bar; `run` ties it to the worker |
+| `src/ui/camera_view.py` | The camera view: the frame, hand boxes and label capsules, and the status-bar text |
+| `src/ui/guide.py` | The sign guide pane with the 29 hand-shape photos |
+| `src/ui/worker.py` | `LiveWorker`: the camera loop on its own thread |
+| `src/ui/check.py` | Camera-free screenshots and window timing for development |
+| `assets/guide/` | The 29 CC0 guide photos and their provenance (`SOURCES.md`) |
 
 Generated files are gitignored and never committed: everything under `data/`, the pretrained YOLO26 weights in `models/pretrained/` (downloaded on first use), the trained models `models/hand_detector.{pt,json}` and `models/letter_classifier.{pt,json}`, training runs in `models/runs/`, reports in `models/reports/`, and smoke-test output in `models/smoke/`. Kaggle downloads are cached in `~/.cache/kagglehub`.
 
@@ -121,7 +138,7 @@ Generated files are gitignored and never committed: everything under `data/`, th
 - A webcam for the live app.
 - Free disk space for the downloads (sizes in the [data sources](#data-sources) table) and the datasets built from them, and a network connection for the first run.
 
-The pins are in `requirements.txt`: torch 2.14.1, torchvision 0.29.1, opencv-python 5.0.0.93, numpy 2.5.3, ultralytics 8.4.174 and pytest 9.1.1, plus pillow, kagglehub and tqdm.
+The pins are in `requirements.txt`: torch 2.14.1, torchvision 0.29.1, opencv-python 5.0.0.93, numpy 2.5.3, ultralytics 8.4.174, PySide6-Essentials 6.12.0 and shiboken6 6.12.0 for the window, and pytest 9.1.1, plus pillow, kagglehub and tqdm. PySide6-Essentials is the official subset of PySide6 (Qt for Python) with QtCore, QtGui, QtWidgets and QtTest, which is everything the app and its tests use; its wheels support Python 3.10 to 3.15.
 
 ## Setup
 
@@ -271,17 +288,37 @@ Each run times `SignPipeline.process` on a synthetic 1280 × 720 frame with the 
 
 | Device | Models | FPS | det ms mean / p50 / p95 | cls ms mean / p50 / p95 | total ms mean / p50 / p95 |
 | --- | --- | --- | --- | --- | --- |
-| MPS | trained n + n, forced box | 90.21 | 6.41 / 6.06 / 8.81 | 4.60 / 4.43 / 5.66 | 11.09 / 10.82 / 13.40 |
-| MPS | trained n + n, real detector boxes | 93.39 | 6.71 / 6.48 / 8.72 | 3.94 / 3.76 / 5.08 | 10.71 / 10.52 / 12.93 |
+| MPS | trained n + n, forced box | 76.36 | 7.86 / 7.57 / 12.02 | 5.17 / 5.03 / 7.14 | 13.10 / 12.88 / 18.14 |
+| MPS | trained n + n, real detector boxes | 113.62 | 5.45 / 4.97 / 9.49 | 3.31 / 3.12 / 4.72 | 8.80 / 8.20 / 14.39 |
 | CPU | trained n + n, forced box | 57.58 | 12.66 / 12.18 / 16.11 | 4.64 / 4.49 / 5.20 | 17.37 / 16.79 / 21.53 |
 | MPS | pretrained det n + cls n | 96.96 | 5.84 / 5.24 / 10.62 | 4.41 / 4.17 / 5.76 | 10.31 / 9.50 / 17.27 |
 | MPS | pretrained det n + cls s | 59.71 | 8.25 / 8.14 / 8.76 | 8.43 / 8.44 / 8.91 | 16.75 / 16.66 / 17.50 |
 | MPS | pretrained det s + cls n | 53.23 | 13.55 / 14.61 / 15.72 | 5.18 / 5.35 / 6.34 | 18.79 / 20.24 / 21.83 |
 | MPS | pretrained det s + cls s | 55.09 | 11.98 / 11.93 / 13.91 | 6.11 / 6.05 / 7.00 | 18.15 / 17.89 / 20.96 |
 
-Every run is above `FPS_TARGET` (25). MPS timings vary from run to run on the same machine. The pretrained rows measure speed only: those models were not trained on hands or letters.
+Every run is above `FPS_TARGET` (25). MPS timings vary from run to run on the same machine: the two trained MPS rows were measured on 2026-12-01, right before the [live window](#live-window) timing, and two more runs of each, a minute earlier, gave 53 to 58 FPS. The other rows come from earlier runs. The pretrained rows measure speed only: those models were not trained on hands or letters.
 
 **Sizes chosen:** the YOLO26n detector at imgsz 512 and the YOLO26n-cls classifier at imgsz 224. The n models met the project's accuracy targets and are the fastest pair in the matrix above, so the larger s models and a smaller detector input size were not needed.
+
+### Live window
+
+`models/reports/benchmark_mps.json`, keys `ui:fps-30` and `ui:fps-0`
+
+`.venv/bin/python -m src.ui.check perf` times the trained models together with the real window code, without a camera. It feeds the synthetic frame of `src.benchmark` through the camera worker in two kinds of phases: **A**, the worker alone, and **B**, the worker with the window shown and wired as in the app. It runs three A/B pairs of 10 warm-up and 200 timed frames on Qt's offscreen platform at 2× scale, which paints at Retina size without putting a window on screen. `--fps 30` delivers frames at a webcam's 30 per second and `--fps 0` back to back. Each row pools the 600 timed frames of its phase kind. Loop FPS = 1000 / mean loop ms, display FPS counts the frames the window painted, and read → paint runs from just before a frame is read to the end of its paint, so at 30 fps it includes the wait for the next frame.
+
+Measured on 2026-12-01 on MPS, right after the two trained MPS rows above, with a load average of about 2.3 (other apps were open):
+
+| Frames | Phase | Loop FPS | det ms mean / p50 / p95 | cls ms mean / p50 / p95 | loop ms mean / p50 / p95 | Display FPS | Read → paint ms p50 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 30 fps | A: worker only | 30.0 | 11.02 / 10.42 / 15.32 | 6.21 / 6.02 / 8.04 | 33.33 / 33.41 / 39.16 | – | – |
+| 30 fps | B: worker + window | 30.0 | 10.05 / 9.07 / 14.00 | 5.88 / 5.41 / 8.89 | 33.33 / 33.40 / 38.52 | 29.9 | 35.5 |
+| back to back | A: worker only | 108.9 | 5.42 / 5.07 / 6.98 | 3.42 / 3.25 / 4.42 | 9.18 / 8.72 / 11.47 | – | – |
+| back to back | B: worker + window | 91.9 | 6.77 / 6.45 / 8.90 | 3.72 / 3.54 / 4.62 | 10.88 / 10.41 / 14.01 | 91.5 | 12.3 |
+
+- **At a webcam's 30 frames per second, the window does not slow detection.** Both phases keep 30.0 FPS, the window paints 29.9 frames per second, and the detector's median is 9.07 ms with the window and 10.42 ms without.
+- **Fed back to back, the window adds about 1.4 ms to the detector's median** (5.07 → 6.45 ms), and the loop runs at 92 instead of 109 FPS. Painting the boxes and labels in Python on the GUI thread competes with the worker for Python's global interpreter lock. An earlier version that also drew the camera image in Python cost more (detector median 9.3 ms, 63 FPS); Qt now scales the image in C++.
+- The tool's verdict, stored with each result, is `no-drop` at 30 fps and `drop` back to back. Its rule: B's detector median is at most 1.10 × A's, or within the spread of A's three phases, and at 30 fps B keeps at least 29 FPS.
+- MPS inference is slower when frames arrive 30 times a second than back to back, with or without the window (compare the A rows). The webcam delivers about 30 frames per second, so in the live app the camera, not the window, sets the frame rate.
 
 ## Tests
 
@@ -290,9 +327,19 @@ Every run is above `FPS_TARGET` (25). MPS timings vary from run to run on the sa
 .venv/bin/python -m pytest -q                 # full suite, including the slow trainer round trips
 ```
 
-- A fixture makes `cv2.VideoCapture` raise in every test, so no test can open the camera.
+- A fixture makes `cv2.VideoCapture` raise in every test, so no test can open the camera. `tests/conftest.py` also sets `QT_QPA_PLATFORM=offscreen` before anything else is imported, so the Qt tests never show a window.
 - Tests that need the trained models or the downloaded data are marked `requires_weights` / `requires_data` and skip with a reason when those are missing. The slow trainer round trips (`tests/test_train_smoke.py`) download the pretrained YOLO26 weights on first use.
-- The suite covers the downloads, both dataset builders, the class mapping, crop geometry and preprocessing, the hand selector, smoother, pipeline and commit rules, the app overlay and its missing-weights exit, the benchmark, the evaluator and the trainer guards. It also runs a real 1-epoch train / save / reload round trip for both models and one real-weights end-to-end frame.
+- The suite covers the downloads, both dataset builders, the class mapping, crop geometry and preprocessing, the hand selector, smoother, pipeline and commit rules, the benchmark, the evaluator and the trainer guards. It also runs a real 1-epoch train / save / reload round trip for both models and one real-weights end-to-end frame.
+- For the window it covers the toolbar buttons and when they are enabled, the Edit and View menus, the q and c keys, the sign guide and its photos (including their SHA-256 against `assets/guide/SOURCES.md`), the camera view's box styles and capsules, long text, the camera worker and its threading, and the app's start-up and shutdown paths with a fake camera, including the missing-weights and missing-PySide6 exits.
+
+Camera-free checks of the window, for development:
+
+```bash
+.venv/bin/python -m src.ui.check shots                        # PNG screenshots into models/reports/ui_shots/
+.venv/bin/python -m src.ui.check perf --device mps --fps 30   # window timing (also --fps 0); see Live window
+```
+
+`shots` renders the real window in fixed, camera-free states, in light and dark appearance at three window sizes, with and without the guide: 19 PNGs plus an `index.md`. Run it from a normal terminal session, not with `QT_QPA_PLATFORM=offscreen`: the offscreen platform shows neither the macOS style nor dark mode, and the tool warns when it is used. macOS draws the title bar itself, so the PNGs leave that band empty.
 
 ## How the parts stay consistent
 
@@ -305,7 +352,7 @@ Every run is above `FPS_TARGET` (25). MPS timings vary from run to run on the sa
 
 **AGPL-3.0 note.** Ultralytics and the YOLO26 weights are licensed under [AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html). Anyone who distributes this app or a derivative of it, or lets others use it over a network, must release the complete source code under AGPL-3.0 or obtain an [Ultralytics Enterprise license](https://www.ultralytics.com/license).
 
-The datasets keep their own licenses. No dataset content and no weights are committed to this repository.
+The datasets keep their own licenses. No weights are committed to this repository. The only dataset content in it is the 29 sign-guide photos in `assets/guide/`, copied unchanged from the CC0 danrasband/asl-alphabet-test dataset; `assets/guide/SOURCES.md` lists each file's source and SHA-256.
 
 | Dataset | License |
 | --- | --- |
@@ -315,6 +362,8 @@ The datasets keep their own licenses. No dataset content and no weights are comm
 | debashishsau, ayuraj, danrasband | CC0 |
 
 **Non-commercial use only, as trained.** The hand detector learned from hand-keypoints (CC BY-NC-SA 4.0), so treat the trained models and the project as non-commercial unless you retrain the detector without that source.
+
+**Qt for Python.** The window uses PySide6 6.12.0 (`PySide6-Essentials` and `shiboken6`) from the unmodified PyPI wheels, licensed `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`. The toolbar symbols are SF Symbols, which macOS draws at runtime; no symbol image is stored in the repository, and they are used only as toolbar glyphs (Apple's terms rule out app icons and logos).
 
 ## Possible future source
 
@@ -330,8 +379,10 @@ Roboflow's "American Sign Language Letters" dataset could add more varied letter
   .venv312/bin/pip install -r requirements.txt
   ```
 
+- **`PySide6 is not installed` or a Qt plugin error.** The app exits with `ERROR: PySide6 is not installed in this environment` when the venv lacks PySide6. Install the pinned requirements again with `.venv/bin/pip install -r requirements.txt`. That also repairs a broken Qt install, for example an error that the `cocoa` platform plugin could not be loaded.
+- **The window opens behind the terminal.** The app brings its window to the front when it starts, but macOS can keep the terminal in front. Click the window, or the Python icon in the Dock.
 - **Camera permission.** If the app exits with `could not open the webcam`, allow camera access for the app you start it from (Terminal, iTerm, VS Code, …) in System Settings → Privacy & Security → Camera, quit and reopen that app, and start SignVision again. Also close other apps that use the camera. `CAMERA_INDEX` in `src/config.py` selects another camera.
-- **MPS errors.** `PYTORCH_ENABLE_MPS_FALLBACK=1` is set automatically, so operations without an MPS kernel run on the CPU. If training fails on MPS (a runtime error, or a NaN or infinite loss or metric in the last epoch), the trainer exits with status 1 and prints the same command with `--device cpu`; run that. If the app's MPS warm-up fails, it switches both models to the CPU with one WARNING, and the HUD shows `cpu`.
+- **MPS errors.** `PYTORCH_ENABLE_MPS_FALLBACK=1` is set automatically, so operations without an MPS kernel run on the CPU. If training fails on MPS (a runtime error, or a NaN or infinite loss or metric in the last epoch), the trainer exits with status 1 and prints the same command with `--device cpu`; run that. If the app's MPS warm-up fails, it switches both models to the CPU with one WARNING, and the status bar shows `CPU`.
 - **Missing weights.** The app exits with a message naming the command to run, for example `No hand detector at models/hand_detector.pt. Train it: .venv/bin/python -m src.hand_data && .venv/bin/python -m src.train_detector`. For the classifier it names `.venv/bin/python -m src.cls_data && .venv/bin/python -m src.train_classifier`. `src.evaluate` and `src.benchmark` do the same.
 - **"retrain the classifier" or "rebuild with python -m src.cls_data".** The classifier or its dataset was made by a different version of the code (class order, preprocessing version or crop settings). Rebuild `data/cls` and retrain the classifier.
 - **WARNING about a different detector.** The detector was retrained after `data/cls` was built. The app still runs; rebuild with `src.cls_data` and retrain the classifier for the best accuracy.
