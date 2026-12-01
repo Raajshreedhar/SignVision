@@ -25,11 +25,23 @@ from src import config
 from src.pipeline import FrameResult
 
 
+def frame_image(frame):
+    """A BGR uint8 frame as an owned Format_RGB32 QImage, the raster engine's own format.
+
+    cv2.cvtColor (which releases the GIL) writes B, G, R, 255 bytes, which is
+    Format_RGB32's memory layout on little-endian machines (every Mac), so
+    the GUI thread draws the frame without converting it.
+    """
+    bgra = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
+    h, w = bgra.shape[:2]
+    return QImage(bgra.data, w, h, bgra.strides[0], QImage.Format.Format_RGB32).copy()
+
+
 @dataclass(frozen=True)
 class Snapshot:
     """One processed frame, as the window shows it."""
 
-    image: QImage  # the mirrored camera frame (an owned copy)
+    image: QImage  # the mirrored camera frame, Format_RGB32 (an owned copy)
     result: FrameResult
     hud: dict  # fps, det_ms, cls_ms (None when the classifier did not run) and device
     read_at: float  # clock time just before the frame was read
@@ -80,9 +92,7 @@ class LiveWorker(QThread):
             self.machine.step(r.label, r.conf)
         cls_ms = r.cls_ms if r.cls_ran else None
         hud = {"fps": self.perf.fps(), "det_ms": r.det_ms, "cls_ms": cls_ms, "device": self.device}
-        h, w = frame.shape[:2]
-        image = QImage(frame.data, w, h, frame.strides[0], QImage.Format.Format_BGR888).copy()
-        self._publish(Snapshot(image=image, result=r, hud=hud, read_at=t))
+        self._publish(Snapshot(image=frame_image(frame), result=r, hud=hud, read_at=t))
         self.perf.record(det_ms=r.det_ms, cls_ms=cls_ms, total_ms=(self.clock() - t) * 1000)
         return True
 

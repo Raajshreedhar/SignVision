@@ -4,7 +4,7 @@ import time
 
 import numpy as np
 import pytest
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QSignalSpy
 
 from src import config
@@ -49,6 +49,7 @@ def test_step_publishes_a_mirrored_snapshot_with_the_hud(qapp):
 
     snap = worker.take_snapshot()
     assert (snap.image.width(), snap.image.height()) == (1280, 720)
+    assert snap.image.format() == QImage.Format.Format_RGB32  # drawn without a conversion on the GUI thread
     assert snap.image.pixelColor(10, 10) == QColor(0, 0, 255)  # blue: the frame was mirrored
     assert snap.image.pixelColor(1270, 10) == QColor(255, 0, 0)
     assert set(snap.hud) == {"fps", "det_ms", "cls_ms", "device"}

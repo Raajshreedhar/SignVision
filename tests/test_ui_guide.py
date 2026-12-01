@@ -90,6 +90,22 @@ def test_grid_reflows_when_the_pane_narrows(pane, qapp):
     assert _position(pane, pane.tiles[config.CLASSES.index("NOTHING")]) == (1, 0)
 
 
+def test_tile_parts_never_overlap(pane, qapp):
+    """Photo, name and note stack without overlapping, also when a note wraps to two lines (DELETE)."""
+    pane.resize(320, TALL)
+    pane.show()
+    qapp.processEvents()
+    for tile in pane.tiles:
+        image, name = tile.image.geometry(), tile.name_label.geometry()
+        assert name.top() > image.bottom(), tile.entry.name
+        assert tile.height() >= name.bottom(), tile.entry.name
+        if tile.note_label is not None:
+            note = tile.note_label.geometry()
+            assert note.top() > name.bottom(), tile.entry.name
+            assert note.height() >= tile.note_label.heightForWidth(note.width()), tile.entry.name
+            assert tile.height() >= note.bottom(), tile.entry.name
+
+
 def test_missing_photos_still_build_every_tile(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "GUIDE_DIR", tmp_path)
     pane = GuidePane()
