@@ -8,14 +8,13 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
-from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 
 from src import config
 from src.pipeline import FrameResult, SignPipeline
 from src.smoothing import ProbSmoother
 from src.tracking import Detection, HandSelector
-from src.ui.worker import Snapshot
+from src.ui.worker import Snapshot, frame_image
 
 HAND = Detection(440, 160, 840, 560, 0.91)
 OTHER = Detection(950, 300, 1100, 470, 0.55)
@@ -101,12 +100,10 @@ def make_result(selection, label, conf):
 
 
 def make_snapshot(result, frame=None, hud=HUD, read_at=None):
-    """A Snapshot of ``frame`` (default: a black 1280x720 frame) with ``result`` and ``hud``."""
+    """A Snapshot of ``frame`` (default: a black 1280x720 frame) with ``result`` and ``hud``, imaged as the worker does."""
     frame = frame if frame is not None else gray_frame(0)
-    h, w = frame.shape[:2]
-    image = QImage(frame.data, w, h, frame.strides[0], QImage.Format.Format_BGR888).copy()
     read_at = time.perf_counter() if read_at is None else read_at
-    return Snapshot(image=image, result=result, hud=dict(hud), read_at=read_at)
+    return Snapshot(image=frame_image(frame), result=result, hud=dict(hud), read_at=read_at)
 
 
 class FakeController(QObject):

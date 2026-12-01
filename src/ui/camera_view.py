@@ -1,6 +1,6 @@
 """The camera canvas: the mirrored frame with the hand boxes and the current label.
 
-CameraView fills its pane edge to edge in black and draws each Snapshot's
+CameraView fills its pane edge to edge in black and shows each Snapshot's
 frame aspect-fit inside it, so the video owns the content plane with no card
 around it. Hand states differ by shape as well as color:
 
@@ -15,6 +15,12 @@ With no hand in view a "No hand → NOTHING" capsule sits at the video's
 top-left. Capsules are white text on 60 % black, at least 5.7:1 over any
 frame. The HUD values go to the status bar through hud_text.
 
+The view has three layers, so that the GUI thread holds Python's GIL as
+little as possible while the camera worker runs: the black background, filled
+by Qt; a QLabel that holds the frame and that Qt scales smoothly into
+fit_rect in C++; and a transparent overlay that paints the boxes and
+capsules in Python.
+
 fit_rect, overlay_boxes, label_text and hud_text are pure helpers.
 """
 
@@ -22,8 +28,8 @@ import time
 from dataclasses import dataclass
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPalette, QPen
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
 from src.tracking import Detection
 from src.ui.guide import system_font
@@ -80,8 +86,26 @@ def hud_text(hud):
     return f"FPS {hud['fps']:.1f} · Detector {hud['det_ms']:.1f} ms · Classifier {cls} · {hud['device'].upper()}"
 
 
+class _Overlay(QWidget):
+    """The transparent top layer of a CameraView; its paint is the only per-frame Python painting."""
+
+    def __init__(self, view):
+        super().__init__(view)
+        self._view = view
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event):
+        self._view._paint_overlay(self)
+
+
 class CameraView(QWidget):
-    """Paints the newest Snapshot: frame, hand boxes, label capsule or the no-hand capsule.
+    """Shows the newest Snapshot: frame, hand boxes, label capsule or the no-hand capsule.
+
+    The frame sits in a QLabel with scaled contents placed on fit_rect, so
+    Qt scales it smoothly in C++ without Python's GIL; drawing it with
+    QPainter.drawImage in a Python paintEvent held the GIL for about 2 ms per
+    frame at Retina size and slowed the camera worker. A transparent overlay
+    on top paints the boxes and capsules.
 
     ``snapshot`` is the snapshot on screen (None until the first one).
     frame_painted(ms) fires the first time each snapshot is painted, with the
@@ -94,13 +118,25 @@ class CameraView(QWidget):
         super().__init__(parent)
         self.snapshot = None
         self._painted = None
+        self._frame_size = None
         self.setAccessibleName("Camera")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)  # every pixel is painted
+        palette = self.palette()
+        palette.setColor(QPalette.ColorRole.Window, Qt.GlobalColor.black)
+        self.setPalette(palette)
+        self.setAutoFillBackground(True)  # the black around the video, filled by Qt
+
+        self._video = QLabel(self)
+        self._video.setScaledContents(True)  # Qt scales the frame smoothly, in C++
+        self._video.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)  # the frame covers the whole label
+        self._video.hide()  # until the first frame
+        self._overlay = _Overlay(self)
+
         self._waiting_font = system_font(self, 15)
         self._label_font = system_font(self, 15, QFont.Weight.DemiBold)
         self._label_font.setFeature(QFont.Tag("tnum"), 1)  # steady capsule width as the percentage changes
         self._status_font = system_font(self, 13)
+        self._layout()
 
     def sizeHint(self):
         return QSize(960, 540)
@@ -108,10 +144,30 @@ class CameraView(QWidget):
     def minimumSizeHint(self):
         return QSize(320, 180)
 
+    def video_rect(self):
+        """Where the frame is shown, in view coordinates: fit_rect rounded to whole points."""
+        return self._video.geometry()
+
+    def _layout(self):
+        self._overlay.setGeometry(self.rect())
+        if self._frame_size is not None:
+            self._video.setGeometry(fit_rect(*self._frame_size, self.width(), self.height()).toRect())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._layout()
+
     def set_snapshot(self, snapshot):
-        """Show ``snapshot`` on the next paint."""
+        """Show ``snapshot``: its frame and, on the next paint, its boxes and capsules."""
         self.snapshot = snapshot
-        self.update()
+        image = snapshot.image
+        self._video.setPixmap(QPixmap.fromImage(image))
+        size = (image.width(), image.height())
+        if size != self._frame_size:
+            self._frame_size = size
+            self._layout()
+            self._video.show()
+        self._overlay.update()
 
     def _pen(self, kind):
         if kind == "other":
@@ -144,22 +200,19 @@ class CameraView(QWidget):
             y = box_rect.top() + CAPSULE_GAP
         self._capsule(painter, x, y, text, self._label_font)
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), Qt.GlobalColor.black)
+    def _paint_overlay(self, widget):
+        """Paint the waiting text, or the boxes and capsules of the current snapshot, onto the overlay."""
+        painter = QPainter(widget)
         snapshot = self.snapshot
         if snapshot is None:
             painter.setFont(self._waiting_font)
             painter.setPen(WAITING_COLOR)
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, WAITING_TEXT)
+            painter.drawText(widget.rect(), Qt.AlignmentFlag.AlignCenter, WAITING_TEXT)
             painter.end()
             return
 
         image = snapshot.image
-        video = fit_rect(image.width(), image.height(), self.width(), self.height())
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.drawImage(video, image)
-
+        video = QRectF(self.video_rect())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setClipRect(video)
         sx, sy = video.width() / image.width(), video.height() / image.height()

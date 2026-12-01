@@ -43,7 +43,7 @@ from src.pipeline import FrameResult
 from src.state_machine import CommitStateMachine
 from src.tracking import Detection, Selection
 from src.ui.window import MainWindow, wire
-from src.ui.worker import LiveWorker, Snapshot
+from src.ui.worker import LiveWorker, Snapshot, frame_image
 
 SIZES = {"small": (760, 520), "default": (1180, 780), "large": (1440, 900)}
 PERF_WINDOW = SIZES["default"]
@@ -105,13 +105,6 @@ def synthetic_frame(hands=True):
     return frame
 
 
-def _image(frame):
-    from PySide6.QtGui import QImage
-
-    h, w = frame.shape[:2]
-    return QImage(frame.data, w, h, frame.strides[0], QImage.Format.Format_BGR888).copy()
-
-
 def _result(selection, label, conf, cls_ms):
     probs = np.eye(config.NUM_CLASSES, dtype=np.float32)[config.CLASSES.index(label)]
     return FrameResult(selection, probs, probs, label, conf, TRACKING_HUD["det_ms"], cls_ms or 0.0,
@@ -132,7 +125,7 @@ def state(name):
         raise ValueError(f"unknown state {name!r}")
     hud = {**TRACKING_HUD, "cls_ms": cls_ms}
     frame = synthetic_frame(hands=selection is not None)
-    snapshot = Snapshot(image=_image(frame), result=_result(selection, label, conf, cls_ms), hud=hud,
+    snapshot = Snapshot(image=frame_image(frame), result=_result(selection, label, conf, cls_ms), hud=hud,
                         read_at=time.perf_counter())
     return text, snapshot
 

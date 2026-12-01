@@ -48,6 +48,16 @@ def test_fit_rect_letterboxes_and_pillarboxes():
     assert (x, y, w, h) == pytest.approx((144.44, 0, 711.11, 400), abs=0.01)
 
 
+def test_frame_fills_the_fit_rect_and_follows_resizes(view):
+    view.set_snapshot(make_snapshot(make_result(None, "NOTHING", 1.0), frame=gray_frame(200)))
+    assert view.video_rect() == fit_rect(1280, 720, 640, 480).toRect()
+    view.resize(1000, 400)
+    image = view.grab().toImage()  # grab() also delivers the pending resize
+    assert view.video_rect() == fit_rect(1280, 720, 1000, 400).toRect()
+    assert image.pixelColor(500, 200).red() == pytest.approx(200, abs=2)  # the scaled frame
+    assert image.pixelColor(50, 200).getRgb()[:3] == (0, 0, 0)  # the black bar beside it
+
+
 def test_selected_box_is_drawn_in_the_accent_color(view):
     snap = make_snapshot(make_result(Selection(HAND, 1, False, [OTHER], HAND), "A", 0.91))
     view.set_snapshot(snap)
